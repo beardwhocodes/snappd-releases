@@ -6,7 +6,7 @@
 #
 # Secrets:
 #   SOURCE_DEPLOY_KEY: a deploy key that can only read the source repository.
-#   DEVELOPER_ID_P12, SIGNING_KEYCHAIN_PASSWORD: the "Developer ID Application" certificate of Deep Six Solutions.
+#   DEVELOPER_ID_P12, DEVELOPER_ID_PASSWORD: the "Developer ID Application" certificate of Deep Six Solutions.
 #     Each release must have a certificate of this team, or macOS blocks the download and asks each user again for
 #     the Screen Recording permission.
 #   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER_ID: the key of App Store Connect for the notary service of Apple.
@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "The version tag in the source repository, for example v1.2.3. For a dry run: main."
+        description: "The version tag in the source repository, for example v1.2.3. For a dry run: main, or a branch."
         required: true
       dry_run:
         description: "Build and sign, and publish nothing."
@@ -65,8 +65,9 @@ jobs:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
         run: |
           set -eu
-          printf '%s' "$REF" | grep -Eq '^(main|v[0-9]+\.[0-9]+\.[0-9]+)$' || { echo "The ref must be main or a tag such as v1.2.3."; exit 1; }
-          if [ "$DRY_RUN" != "true" ] && [ "$REF" = "main" ]; then echo "A release needs a version tag."; exit 1; fi
+          # A release needs a version tag. A dry run can also build a branch, to check a change before its merge.
+          if [ "$DRY_RUN" = "true" ]; then allowed='^[A-Za-z0-9][A-Za-z0-9._/-]*$'; else allowed='^v[0-9]+\.[0-9]+\.[0-9]+$'; fi
+          printf '%s' "$REF" | grep -Eq "$allowed" || { echo "A release needs a version tag such as v1.2.3."; exit 1; }
           umask 077
           mkdir -p ~/.ssh
           printf '%s\n' "$SOURCE_DEPLOY_KEY" > ~/.ssh/source
@@ -80,7 +81,7 @@ jobs:
       - name: Restore the signing identity and the update key
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
-          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
+          SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
@@ -161,8 +162,9 @@ jobs:
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
         run: |
           set -eu
-          printf '%s' "$REF" | grep -Eq '^(main|v[0-9]+\.[0-9]+\.[0-9]+)$' || { echo "The ref must be main or a tag such as v1.2.3."; exit 1; }
-          if [ "$DRY_RUN" != "true" ] && [ "$REF" = "main" ]; then echo "A release needs a version tag."; exit 1; fi
+          # A release needs a version tag. A dry run can also build a branch, to check a change before its merge.
+          if [ "$DRY_RUN" = "true" ]; then allowed='^[A-Za-z0-9][A-Za-z0-9._/-]*$'; else allowed='^v[0-9]+\.[0-9]+\.[0-9]+$'; fi
+          printf '%s' "$REF" | grep -Eq "$allowed" || { echo "A release needs a version tag such as v1.2.3."; exit 1; }
           umask 077
           mkdir -p ~/.ssh
           printf '%s\n' "$SOURCE_DEPLOY_KEY" > ~/.ssh/source
