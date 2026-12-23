@@ -6,8 +6,10 @@
 #
 # Secrets:
 #   SOURCE_DEPLOY_KEY: a deploy key that can only read the source repository.
-#   SIGNING_IDENTITY_P12, SIGNING_KEYCHAIN_PASSWORD: the identity "Snappd Local Signing". Each release must have
-#     the same identity, or macOS asks each user again for the Screen Recording permission.
+#   DEVELOPER_ID_P12, SIGNING_KEYCHAIN_PASSWORD: the "Developer ID Application" certificate of Deep Six Solutions.
+#     Each release must have a certificate of this team, or macOS blocks the download and asks each user again for
+#     the Screen Recording permission.
+#   NOTARY_KEY, NOTARY_KEY_ID, NOTARY_ISSUER_ID: the key of App Store Connect for the notary service of Apple.
 #   UPDATE_SIGNING_KEY: signs the updates. The apps that are installed accept only this key.
 name: Release
 
@@ -48,7 +50,8 @@ jobs:
     name: build (${{ matrix.arch }})
     # The app needs the macOS 27 SDK. This image is a preview at GitHub.
     runs-on: xcode-27
-    timeout-minutes: 30
+    # Most of this is the wait for the notary service, two times for each build.
+    timeout-minutes: 75
     permissions:
       contents: read
     env:
@@ -76,17 +79,23 @@ jobs:
       # Put the secrets where the scripts look for them on a Mac.
       - name: Restore the signing identity and the update key
         env:
-          SIGNING_IDENTITY_P12: ${{ secrets.SIGNING_IDENTITY_P12 }}
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.SIGNING_KEYCHAIN_PASSWORD }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
         run: |
           set -eu
           umask 077
-          mkdir -p "$HOME/.config/snappd"
+          mkdir -p "$HOME/.config/snappd/notary"
+          printf '%s\n' "$NOTARY_KEY" > "$HOME/.config/snappd/notary/AuthKey.p8"
+          printf '%s' "$NOTARY_KEY_ID" > "$HOME/.config/snappd/notary/key-id"
+          printf '%s' "$NOTARY_ISSUER_ID" > "$HOME/.config/snappd/notary/issuer-id"
           printf '%s' "$SIGNING_KEYCHAIN_PASSWORD" > "$HOME/.config/snappd/signing-keychain-password"
           printf '%s' "$UPDATE_SIGNING_KEY" > "$HOME/.config/snappd/update-signing-key"
           keychain="$HOME/Library/Keychains/snappd-signing.keychain-db"
-          printf '%s' "$SIGNING_IDENTITY_P12" | base64 --decode > "$RUNNER_TEMP/identity.p12"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/identity.p12"
           security create-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$keychain"
           security set-keychain-settings "$keychain"
           security unlock-keychain -p "$SIGNING_KEYCHAIN_PASSWORD" "$keychain"
@@ -109,7 +118,7 @@ jobs:
           fi
           status=$?
           # Only the lines of the release script itself. The output of the compiler stays hidden.
-          grep -E '^(No release:|Built |Released |Dry run:|No published feed|Wrote |https://github.com/)' "$RUNNER_TEMP/release.log" || true
+          grep -E '^(No release:|Built |Notarized |Released |Dry run:|No published feed|Wrote |https://github.com/)' "$RUNNER_TEMP/release.log" || true
           if [ "$status" != 0 ]; then
             echo "The build failed. The build output is hidden. Run app/scripts/release.sh --dry-run on a Mac to see it."
             exit 1
@@ -123,6 +132,10 @@ jobs:
           # The same line for each release: the app and the certificate that signed it.
           codesign -d -r- "$APP" 2>&1 | tail -1
           hdiutil imageinfo "$IMAGE" >/dev/null && echo "The disk image is good."
+          # The ticket of Apple is on both, and Gatekeeper opens both.
+          for file in "$APP" "$IMAGE"; do xcrun stapler validate -q "$file"; done
+          spctl --assess --type execute -vv "$APP"
+          spctl --assess --type open --context context:primary-signature -vv "$IMAGE"
       # The files of this build go to the job that publishes. The disk image is public after the release anyway.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
